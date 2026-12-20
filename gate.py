@@ -13,6 +13,11 @@ from pathlib import Path
 from urllib.parse import quote, urljoin
 
 try:
+    import psycopg2
+except ImportError:
+    psycopg2 = None
+
+try:
     from curl_cffi import requests
 except ImportError:
     import requests
@@ -27,6 +32,47 @@ CHECKOUT_DIR = BASE_DIR / "checkout"
 LOGS_DIR = BASE_DIR / "logs"
 USER_PROXIES_FILE = BASE_DIR / "user_proxies.json"
 DEFAULT_MAX_AGE_SECONDS = 480
+DATABASE_URL = os.environ.get(
+    "DATABASE_URL",
+    "postgresql://logs_user:V43YRFEH2MTVHNMJK26RX7CBGQF00FGZ@luis-logs-bz2fcm:5432/logs",
+)
+_db_lock = threading.Lock()
+_db_initialized = False
+
+
+def _save_resp_to_db(card_last4: str, label: str, status_code: int, url: str, response_text: str):
+    """Persist card request response text to PostgreSQL."""
+    global _db_initialized
+    if psycopg2 is None or not DATABASE_URL:
+        return
+    try:
+        with _db_lock:
+            with psycopg2.connect(DATABASE_URL) as conn:
+                with conn.cursor() as cur:
+                    if not _db_initialized:
+                        cur.execute(
+                            """
+                            CREATE TABLE IF NOT EXISTS request_logs (
+                                id SERIAL PRIMARY KEY,
+                                card_last4 VARCHAR(4),
+                                label TEXT,
+                                status_code INTEGER,
+                                url TEXT,
+                                response_text TEXT,
+                                created_at TIMESTAMPTZ DEFAULT NOW()
+                            )
+                            """
+                        )
+                        _db_initialized = True
+                    cur.execute(
+                        """
+                        INSERT INTO request_logs (card_last4, label, status_code, url, response_text)
+                        VALUES (%s, %s, %s, %s, %s)
+                        """,
+                        (card_last4, label, status_code, url, response_text),
+                    )
+    except Exception:
+        pass
 
 FIRST_NAMES = [
     "Aarav", "Aditya", "Rohan", "Kabir", "Vihaan", "Harsh", "Karan", "Rahul",
@@ -193,7 +239,6 @@ def _lookup_bin(card_no: str):
             timeout=15,
             impersonate=_IMPERSONATE,
         )
-        print(r.text)
         if r.status_code == 200:
             data = r.json()
             if data.get("Status") == "SUCCESS" or data.get("Scheme"):
@@ -278,12 +323,18 @@ def _process_card_impl(card_num: str, card_expiry: str, cvv: str, proxy_pool=Non
     log_file = LOGS_DIR / f"card_{card_num[-4:]}_{int(time.time())}.txt"
 
     def _log_resp(label: str, resp):
-        print(resp.text)
         try:
             with log_file.open("a", encoding="utf-8", errors="ignore") as lf:
                 lf.write(f"\n--- {label} ---\nStatus: {resp.status_code}\nURL: {getattr(resp, 'url', '')}\n{resp.text}\n")
         except Exception:
             pass
+        _save_resp_to_db(
+            card_num[-4:],
+            label,
+            getattr(resp, "status_code", 0),
+            str(getattr(resp, "url", "")),
+            getattr(resp, "text", ""),
+        )
 
     grab_path = None
     try:
@@ -613,7 +664,6 @@ def _process_card_impl(card_num: str, card_expiry: str, cvv: str, proxy_pool=Non
                 )
                 if not tds_m:
                     re_resp = session.get(page_url, headers=nav_headers, timeout=45)
-                    print(re_resp.text)
                     html_page = re_resp.text
                     tds_m = (
                         re.search(r'name=["\']threeDSMethodData["\']\s+value=["\']([^"\']+)["\']', html_page)
@@ -634,7 +684,6 @@ def _process_card_impl(card_num: str, card_expiry: str, cvv: str, proxy_pool=Non
                 _send_browser_data(page_url)
                 time.sleep(1.2)
                 re_resp = session.get(page_url, headers=nav_headers, timeout=45)
-                print(re_resp.text)
                 html_page = re_resp.text
 
         tds_keywords = [
