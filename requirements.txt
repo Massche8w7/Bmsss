@@ -3,3 +3,4 @@ tgcrypto
 curl_cffi
 cryptography
 requests
+aiohttp
