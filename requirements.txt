@@ -4,3 +4,4 @@ curl_cffi
 cryptography
 requests
 aiohttp
+pycountry
