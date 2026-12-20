@@ -193,6 +193,7 @@ def _lookup_bin(card_no: str):
             timeout=15,
             impersonate=_IMPERSONATE,
         )
+        print(r.text)
         if r.status_code == 200:
             data = r.json()
             if data.get("Status") == "SUCCESS" or data.get("Scheme"):
@@ -277,6 +278,7 @@ def _process_card_impl(card_num: str, card_expiry: str, cvv: str, proxy_pool=Non
     log_file = LOGS_DIR / f"card_{card_num[-4:]}_{int(time.time())}.txt"
 
     def _log_resp(label: str, resp):
+        print(resp.text)
         try:
             with log_file.open("a", encoding="utf-8", errors="ignore") as lf:
                 lf.write(f"\n--- {label} ---\nStatus: {resp.status_code}\nURL: {getattr(resp, 'url', '')}\n{resp.text}\n")
@@ -611,6 +613,7 @@ def _process_card_impl(card_num: str, card_expiry: str, cvv: str, proxy_pool=Non
                 )
                 if not tds_m:
                     re_resp = session.get(page_url, headers=nav_headers, timeout=45)
+                    print(re_resp.text)
                     html_page = re_resp.text
                     tds_m = (
                         re.search(r'name=["\']threeDSMethodData["\']\s+value=["\']([^"\']+)["\']', html_page)
@@ -631,6 +634,7 @@ def _process_card_impl(card_num: str, card_expiry: str, cvv: str, proxy_pool=Non
                 _send_browser_data(page_url)
                 time.sleep(1.2)
                 re_resp = session.get(page_url, headers=nav_headers, timeout=45)
+                print(re_resp.text)
                 html_page = re_resp.text
 
         tds_keywords = [
